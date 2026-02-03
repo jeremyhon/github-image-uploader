@@ -1,0 +1,26 @@
+{
+  "name": "github-image-uploader",
+  "version": "0.1.0",
+  "module": "src/index.ts",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "bun --hot src/index.ts -- --help",
+    "login": "bun src/index.ts login",
+    "upload": "bun src/index.ts upload",
+    "check": "bunx biome check .",
+    "format": "bunx biome format --write .",
+    "lint": "bunx biome lint .",
+    "typecheck": "bunx tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/bun": "latest"
+  },
+  "peerDependencies": {
+    "typescript": "^5"
+  },
+  "dependencies": {
+    "commander": "^14.0.0",
+    "playwright": "^1.49.0"
+  }
+}
