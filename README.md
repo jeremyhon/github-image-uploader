@@ -1,6 +1,8 @@
 # GitHub Image Uploader
 
-Upload images to GitHub PR comments using the same `user-attachments` flow as drag-and-drop in the web UI. This tool stores a logged-in session state once, then performs uploads via HTTP (no browser automation for uploads).
+A CLI utility that uploads images for GitHub pull requests and returns ready-to-use links. Use it to attach screenshots to PR comments and descriptions without manually dragging files into the GitHub UI. It can output either Markdown (`![image](url)`) or the raw URL.
+
+The first run requires a brief browser login so GitHub can authenticate your session. This mirrors the normal web sign-in and stores a local session state, allowing the CLI to upload attachments later without repeated logins or browser automation. This login is required because this is the only auth that GitHub accepts for uploading these images.
 
 ## Setup
 
