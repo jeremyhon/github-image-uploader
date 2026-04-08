@@ -10,7 +10,7 @@ The first run requires a brief browser login so GitHub can authenticate your ses
 bun install
 ```
 
-Playwright will download a bundled Chromium on first run.
+Playwright can use Google Chrome, Microsoft Edge, or its bundled Chromium for the login flow. By default the CLI prefers Chrome first, then Edge, then Playwright Chromium.
 
 ## Build Standalone Release Artifacts
 
@@ -26,7 +26,7 @@ This emits standalone binaries in `dist/` for:
 - Windows x64
 
 The compiled executable bundles the Bun runtime, so end users do not need Bun installed to run `upload` or `doctor`.
-The `login` command still requires Playwright Chromium to be installed on the machine.
+The `login` command can use a local Chrome or Edge install. If neither is available, it falls back to Playwright Chromium, which may need to be installed on the machine.
 
 ## Doctor
 
@@ -34,7 +34,9 @@ The `login` command still requires Playwright Chromium to be installed on the ma
 bun run doctor
 ```
 
-This validates that the browser dependency used by `login` is available and launchable on the current machine. If it fails, install Playwright Chromium:
+This validates that the browser dependency used by `login` is available and launchable on the current machine. By default it tries Chrome, then Edge, then Playwright Chromium. You can override that with `--browser auto|chrome|msedge|chromium`.
+
+If you want the bundled fallback available, install Playwright Chromium:
 
 ```bash
 bunx playwright install chromium
@@ -47,6 +49,7 @@ bun run login -- --pr https://github.com/ORG/REPO/pull/123
 ```
 
 This opens a browser window so you can log in. The session state is stored at `.cache/gh-attach-state.json` by default.
+Use `--browser auto|chrome|msedge|chromium` to override browser selection for a specific run.
 
 ## Upload
 
@@ -60,6 +63,7 @@ The command prints Markdown (e.g. `![image](url)`) by default. Use `--format url
 
 - `--state-path <path>`: where the session state is stored (default: `.cache/gh-attach-state.json`)
 - `--timeout-ms <number>`: timeouts (default: 120000)
+- `--browser <auto|chrome|msedge|chromium>`: browser selection for `login` and `doctor` (default: `auto`, which tries Chrome, then Edge, then Playwright Chromium)
 - `--format <markdown|url>`: output format (default: `markdown`)
 - `--repository-id <id>`: override repository ID if detection fails
 - `--policy-url <url>`: override the upload policy URL if detection fails

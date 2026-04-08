@@ -6,13 +6,17 @@ import path from "node:path"
 const DEFAULT_STATE_PATH = ".cache/gh-attach-state.json"
 const DEFAULT_TIMEOUT_MS = 120000
 const DEFAULT_DOCTOR_TIMEOUT_MS = 10000
+const DEFAULT_BROWSER_PREFERENCE = "auto"
 const DEFAULT_USER_AGENT =
 	"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+
+type BrowserPreference = "auto" | "chrome" | "msedge" | "chromium"
 
 type LoginOptions = {
 	pr: string
 	statePath: string
 	timeoutMs: number
+	browser: BrowserPreference
 }
 
 type UploadOptions = {
@@ -27,6 +31,19 @@ type UploadOptions = {
 
 type DoctorOptions = {
 	timeoutMs: number
+	browser: BrowserPreference
+}
+
+type BrowserCandidate = {
+	id: Exclude<BrowserPreference, "auto">
+	label: string
+	channel?: "chrome" | "msedge"
+}
+
+type BrowserLaunchResult = {
+	browser: Awaited<ReturnType<typeof chromium.launch>>
+	candidate: BrowserCandidate
+	attemptMessages: string[]
 }
 
 type StorageState = {
@@ -302,15 +319,131 @@ const formatOutput = (format: "markdown" | "url", url: string, filePath: string)
 	return `![${altText}](${url})`
 }
 
+const browserCandidatesById: Record<
+	Exclude<BrowserPreference, "auto">,
+	BrowserCandidate
+> = {
+	chrome: {
+		id: "chrome",
+		label: "Google Chrome",
+		channel: "chrome",
+	},
+	msedge: {
+		id: "msedge",
+		label: "Microsoft Edge",
+		channel: "msedge",
+	},
+	chromium: {
+		id: "chromium",
+		label: "Playwright Chromium",
+	},
+}
+
+const parseBrowserPreference = (value?: string): BrowserPreference => {
+	switch (value) {
+		case undefined:
+		case "":
+			return DEFAULT_BROWSER_PREFERENCE
+		case "auto":
+		case "chrome":
+		case "msedge":
+		case "chromium":
+			return value
+		default:
+			throw new Error(
+				`Invalid browser value: ${value}. Use auto, chrome, msedge, or chromium.`,
+			)
+	}
+}
+
+const getBrowserCandidates = (browser: BrowserPreference) => {
+	switch (browser) {
+		case "auto":
+			return [
+				browserCandidatesById.chrome,
+				browserCandidatesById.msedge,
+				browserCandidatesById.chromium,
+			]
+		case "chrome":
+		case "msedge":
+		case "chromium":
+			return [browserCandidatesById[browser]]
+	}
+}
+
+const getBrowserOrderDescription = (browser: BrowserPreference) => {
+	return getBrowserCandidates(browser)
+		.map((candidate) => candidate.label)
+		.join(" -> ")
+}
+
+const formatLaunchError = (error: unknown) => {
+	return error instanceof Error ? error.message.replace(/\s+/g, " ").trim() : String(error)
+}
+
+const getChromiumAvailabilityMessage = async () => {
+	const executablePath = chromium.executablePath()
+	const isInstalled = await pathExists(executablePath)
+	const status = isInstalled ? "installed" : "missing"
+	return `Playwright Chromium executable (${status}): ${executablePath}`
+}
+
+const launchBrowserWithPreference = async (options: {
+	browser: BrowserPreference
+	headless: boolean
+	timeoutMs: number
+}) => {
+	const candidates = getBrowserCandidates(options.browser)
+	const attemptMessages: string[] = []
+
+	for (const candidate of candidates) {
+		try {
+			const browser = await chromium.launch({
+				headless: options.headless,
+				timeout: options.timeoutMs,
+				...(candidate.channel ? { channel: candidate.channel } : {}),
+			})
+
+			return {
+				browser,
+				candidate,
+				attemptMessages,
+			} satisfies BrowserLaunchResult
+		} catch (error) {
+			attemptMessages.push(
+				`${candidate.label}: ${formatLaunchError(error)}`,
+			)
+		}
+	}
+
+	const lines = [
+		`Unable to launch a browser using ${getBrowserOrderDescription(options.browser)}.`,
+		...attemptMessages.map((message) => `- ${message}`),
+	]
+
+	if (candidates.some((candidate) => candidate.id === "chromium")) {
+		lines.push(
+			"Install Playwright Chromium with `bunx playwright install chromium` if you want the bundled fallback.",
+		)
+	}
+
+	throw new Error(lines.join("\n"))
+}
+
 const runLogin = async (options: LoginOptions) => {
 	const statePath = resolveStatePath(options.statePath)
 	await fs.mkdir(path.dirname(statePath), { recursive: true })
 
-	const browser = await chromium.launch({ headless: false })
+	const { browser, candidate } = await launchBrowserWithPreference({
+		browser: options.browser,
+		headless: false,
+		timeoutMs: options.timeoutMs,
+	})
 	const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
 	const page = await context.newPage()
 
 	try {
+		console.log(`Using browser: ${candidate.label}`)
 		await page.goto(options.pr, { waitUntil: "domcontentloaded" })
 		console.log("Log in if prompted. Waiting for the PR comment box...")
 
@@ -376,31 +509,27 @@ const runUpload = async (options: UploadOptions) => {
 }
 
 const runDoctor = async (options: DoctorOptions) => {
-	const executablePath = chromium.executablePath()
-	console.log(`Playwright Chromium executable: ${executablePath}`)
+	console.log(`Browser preference: ${getBrowserOrderDescription(options.browser)}`)
+	console.log(await getChromiumAvailabilityMessage())
 
-	if (!(await pathExists(executablePath))) {
-		throw new Error(
-			[
-				"Playwright Chromium is not installed.",
-				"Install it with `bunx playwright install chromium` and run `doctor` again.",
-			].join(" "),
-		)
-	}
-
-	let browser
-
+	let launchResult: BrowserLaunchResult | undefined
 	try {
-		browser = await chromium.launch({
+		launchResult = await launchBrowserWithPreference({
+			browser: options.browser,
 			headless: true,
-			timeout: options.timeoutMs,
+			timeoutMs: options.timeoutMs,
 		})
-		console.log("Browser check passed: Playwright Chromium launched successfully.")
+		if (launchResult.attemptMessages.length > 0) {
+			for (const message of launchResult.attemptMessages) {
+				console.log(`Skipped: ${message}`)
+			}
+		}
+		console.log(`Browser check passed: ${launchResult.candidate.label} launched successfully.`)
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error)
 		throw new Error(`Browser check failed: ${message}`)
 	} finally {
-		await browser?.close()
+		await launchResult?.browser.close()
 	}
 }
 
@@ -425,11 +554,17 @@ program
 		"Timeout in milliseconds for login",
 		`${DEFAULT_TIMEOUT_MS}`,
 	)
+	.option(
+		"--browser <browser>",
+		"Browser to use for login: auto|chrome|msedge|chromium",
+		DEFAULT_BROWSER_PREFERENCE,
+	)
 	.action(async (rawOptions) => {
 		const options: LoginOptions = {
 			pr: rawOptions.pr,
 			statePath: rawOptions.statePath,
 			timeoutMs: Number(rawOptions.timeoutMs) || DEFAULT_TIMEOUT_MS,
+			browser: parseBrowserPreference(rawOptions.browser),
 		}
 
 		await runLogin(options)
@@ -480,9 +615,15 @@ program
 		"Timeout in milliseconds for launching the browser check",
 		`${DEFAULT_DOCTOR_TIMEOUT_MS}`,
 	)
+	.option(
+		"--browser <browser>",
+		"Browser to use for doctor: auto|chrome|msedge|chromium",
+		DEFAULT_BROWSER_PREFERENCE,
+	)
 	.action(async (rawOptions) => {
 		const options: DoctorOptions = {
 			timeoutMs: Number(rawOptions.timeoutMs) || DEFAULT_DOCTOR_TIMEOUT_MS,
+			browser: parseBrowserPreference(rawOptions.browser),
 		}
 
 		await runDoctor(options)
