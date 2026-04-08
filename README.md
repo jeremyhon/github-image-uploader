@@ -12,6 +12,34 @@ bun install
 
 Playwright will download a bundled Chromium on first run.
 
+## Build Standalone Release Artifacts
+
+```bash
+bun run build:release
+```
+
+This emits standalone binaries in `dist/` for:
+
+- macOS Apple Silicon
+- macOS Intel
+- Linux x64
+- Windows x64
+
+The compiled executable bundles the Bun runtime, so end users do not need Bun installed to run `upload` or `doctor`.
+The `login` command still requires Playwright Chromium to be installed on the machine.
+
+## Doctor
+
+```bash
+bun run doctor
+```
+
+This validates that the browser dependency used by `login` is available and launchable on the current machine. If it fails, install Playwright Chromium:
+
+```bash
+bunx playwright install chromium
+```
+
 ## Login (one-time / when session expires)
 
 ```bash
@@ -35,6 +63,7 @@ The command prints Markdown (e.g. `![image](url)`) by default. Use `--format url
 - `--format <markdown|url>`: output format (default: `markdown`)
 - `--repository-id <id>`: override repository ID if detection fails
 - `--policy-url <url>`: override the upload policy URL if detection fails
+- `doctor --timeout-ms <number>`: validate that Playwright Chromium is installed and can launch
 
 ## Notes
 

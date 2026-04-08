@@ -5,6 +5,7 @@ import path from "node:path"
 
 const DEFAULT_STATE_PATH = ".cache/gh-attach-state.json"
 const DEFAULT_TIMEOUT_MS = 120000
+const DEFAULT_DOCTOR_TIMEOUT_MS = 10000
 const DEFAULT_USER_AGENT =
 	"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
@@ -22,6 +23,10 @@ type UploadOptions = {
 	format: "markdown" | "url"
 	repositoryId?: string
 	policyUrl?: string
+}
+
+type DoctorOptions = {
+	timeoutMs: number
 }
 
 type StorageState = {
@@ -370,6 +375,35 @@ const runUpload = async (options: UploadOptions) => {
 	console.log(formatOutput(options.format, assetUrl, resolvedPath))
 }
 
+const runDoctor = async (options: DoctorOptions) => {
+	const executablePath = chromium.executablePath()
+	console.log(`Playwright Chromium executable: ${executablePath}`)
+
+	if (!(await pathExists(executablePath))) {
+		throw new Error(
+			[
+				"Playwright Chromium is not installed.",
+				"Install it with `bunx playwright install chromium` and run `doctor` again.",
+			].join(" "),
+		)
+	}
+
+	let browser
+
+	try {
+		browser = await chromium.launch({
+			headless: true,
+			timeout: options.timeoutMs,
+		})
+		console.log("Browser check passed: Playwright Chromium launched successfully.")
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error)
+		throw new Error(`Browser check failed: ${message}`)
+	} finally {
+		await browser?.close()
+	}
+}
+
 const program = new Command()
 
 program
@@ -436,6 +470,22 @@ program
 		}
 
 		await runUpload(options)
+	})
+
+program
+	.command("doctor")
+	.description("Check whether the login browser dependency is available")
+	.option(
+		"--timeout-ms <number>",
+		"Timeout in milliseconds for launching the browser check",
+		`${DEFAULT_DOCTOR_TIMEOUT_MS}`,
+	)
+	.action(async (rawOptions) => {
+		const options: DoctorOptions = {
+			timeoutMs: Number(rawOptions.timeoutMs) || DEFAULT_DOCTOR_TIMEOUT_MS,
+		}
+
+		await runDoctor(options)
 	})
 
 program.parseAsync(process.argv).catch((error) => {
